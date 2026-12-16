@@ -2454,7 +2454,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Bot Desktop: a headless Xfce screen per profile on the gateway host (Linux), streamed to Hermes
     # Desktop where a human can watch, take over (logins, 2FA, CAPTCHAs) and hand back. `hermes computer-use screen`.
     "bot_desktop": {
-        "geometry": "1440x900",
+        "geometry": "1440x900", "desktop": "xfce",  # desktop: xfce (Xvnc + Xfce) | umbriel (headless Wayland + wayvnc; bot-screen.md)
         # Opt-in: start the screen automatically the first time computer_use needs a display on a headless
         # host. Off by default so installing TigerVNC for other reasons never yields a screen nobody asked
         # for; Hermes Desktop's Screen pane offers Start and this toggle.
