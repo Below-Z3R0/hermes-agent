@@ -134,6 +134,7 @@ sys.path.insert(0, {repo!r})
 from bots.desktop import runtime
 scratch = Path({scratch!r})
 runtime._LAUNCHER = scratch / "launcher.sh"
+runtime.desktop_backend = lambda: "xfce"
 runtime._X_LOCK_DIR = scratch / "xlocks"
 runtime._ALLOC_LOCK = scratch / "alloc.lock"
 runtime.missing_binaries = lambda: []
@@ -237,6 +238,7 @@ def in_process_runtime(tmp_path, monkeypatch):
     (tmp_path / "xlocks").mkdir()
     monkeypatch.setattr(runtime, "state_dir", lambda: home / "bot-desktop")
     monkeypatch.setattr(runtime, "_LAUNCHER", tmp_path / "launcher.sh")
+    monkeypatch.setattr(runtime, "desktop_backend", lambda: "xfce")  # the fake launcher is the xfce one
     monkeypatch.setattr(runtime, "_X_LOCK_DIR", tmp_path / "xlocks")
     monkeypatch.setattr(runtime, "_X_UNIX_TABLE", tmp_path / "unix")  # the host's real X servers stay out of the band
     monkeypatch.setattr(runtime, "_ALLOC_LOCK", tmp_path / "alloc.lock")
