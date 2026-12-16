@@ -48,6 +48,8 @@ reap_in_background = getattr(
 logger = logging.getLogger(__name__)
 
 _LAUNCHER = Path(__file__).with_name("launcher.sh")
+# Wayland backend (bot_desktop.desktop: umbriel): umbriel headless + wayvnc instead of Xvnc + Xfce.
+_LAUNCHER_UMBRIEL = Path(__file__).with_name("launcher-umbriel.sh")
 
 # Display numbers below 10 collide with real seats and default Xvfb recipes (:99 is popular too); scan a
 # private band and record the choice so restarts reuse it.
@@ -56,6 +58,27 @@ _DISPLAY_MIN, _DISPLAY_MAX = 20, 89
 # Binaries the launcher execs; the package hint is per distro family.
 REQUIRED_BINARIES = ("Xvnc", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session",
                      "xauth", "xdpyinfo", "setxkbmap", "xprop")
+
+# Binaries the umbriel backend needs: headless compositor, RFB server, private D-Bus, screen capture.
+UMBRIEL_BINARIES = ("umbriel", "wayvnc", "dbus-run-session", "grim")
+
+
+def desktop_backend() -> str:
+    """Desktop stack the screen runs: ``xfce`` (default: Xvnc + Xfce) or ``umbriel`` (headless Wayland + wayvnc)."""
+    # health: allow PLC0415 -- same lazy config read as geometry(): importing hermes_cli.config at module top initializes HERMES_HOME
+    from hermes_cli.config import load_config_readonly
+    cfg = load_config_readonly().get("bot_desktop") or {}
+    return "umbriel" if str(cfg.get("desktop") or "xfce").strip().lower() == "umbriel" else "xfce"
+
+
+def _launcher_script() -> Path:
+    """Launcher script for the configured backend."""
+    return _LAUNCHER_UMBRIEL if desktop_backend() == "umbriel" else _LAUNCHER
+
+
+def _required_for(backend: str) -> tuple[str, ...]:
+    """Binaries the launcher of *backend* execs."""
+    return UMBRIEL_BINARIES if backend == "umbriel" else REQUIRED_BINARIES
 
 # Fedora retired the xorg-x11-utils / xorg-x11-server-utils umbrellas (per-binary packages since F35) and dnf5
 # refuses the whole transaction on one unknown name, so each REQUIRED_BINARIES entry must come from a package
@@ -82,7 +105,7 @@ def is_supported_host() -> bool:
 
 
 def missing_binaries() -> list[str]:
-    return [b for b in REQUIRED_BINARIES if shutil.which(b) is None]
+    return [b for b in _required_for(desktop_backend()) if shutil.which(b) is None]
 
 
 def package_manager() -> Optional[str]:
@@ -354,7 +377,10 @@ def desktop_env(base_env: Optional[dict[str, str]] = None) -> dict[str, str]:
     if published:
         touch_activity()  # a browser / cua-driver spawn is the agent using its screen
         env.update(published)
-        env.pop("WAYLAND_DISPLAY", None)  # X11 desktop; a leaked Wayland socket flips GTK/Chromium backends
+        if "WAYLAND_DISPLAY" not in published:
+            # X11 screen (Xvnc): a leaked Wayland socket flips GTK/Chromium to the wayland backend.
+            # An umbriel screen publishes its own WAYLAND_DISPLAY and that one is kept.
+            env.pop("WAYLAND_DISPLAY", None)
     elif sandbox_host._read_marker():
         for key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"):
             env.pop(key, None)
@@ -834,8 +860,9 @@ def _spawn_and_wait(sd: Path, wait_seconds: float) -> DesktopStatus:
         log = open(sd / "launcher.log", "wb")
         # The profile's screen outlives whichever CLI/gateway started it, on purpose: launcher.pid carries
         # (pid, create_time) so any later process reports/stops it, and the idle stop (idle_stop_minutes) ends it.
+        launcher = _launcher_script()
         proc = subprocess.Popen(  # windows-footgun: ok — Linux-only runtime (is_supported_host)
-            ["bash", str(_LAUNCHER)], env=child_env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            ["bash", str(launcher)], env=child_env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             start_new_session=True, close_fds=True)  # detached-spawn: ok — per-profile screen, outlives its starter
         log.close()
         born = _create_time(proc.pid)
