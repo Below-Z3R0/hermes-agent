@@ -37,7 +37,7 @@ def thumbnail_data_url(max_size: tuple[int, int] = THUMB_MAX, quality: int = 72)
         # Child env is just PATH plus the screen's published env: no launch-profile secrets ride along.
         grab_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env}
         try:
-            grab = subprocess.run(["grim", "-o", "screen", "-"], env=grab_env,
+            grab = subprocess.run(["grim", "-"], env=grab_env,
                                   capture_output=True, timeout=15, check=False)
         except (OSError, subprocess.SubprocessError):
             return None

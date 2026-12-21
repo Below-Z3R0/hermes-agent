@@ -46,8 +46,9 @@ reverse proxy's access log may record an already-spent ticket.
 - The machine runs Linux. macOS and Windows hosts already have a real
   display; the pane is not offered there.
 - TigerVNC's `Xvnc` and the Xfce core components are installed on the host.
-  With `bot_desktop.desktop: umbriel` the host needs `umbriel`, `wayvnc`,
-  `dbus-run-session` and `grim` instead (see [Umbriel (headless Wayland)](#umbriel-headless-wayland)).
+  With a Wayland desktop (see [Wayland desktops](#wayland-desktops-desktop-auto-umbriel-sway))
+  the host needs that compositor's binaries instead (`umbriel`, or `sway`, plus `wayvnc`,
+  `dbus-run-session`, `grim`).
   Nothing installs them silently: `hermes update` and fresh installs leave every
   machine as it is. When they are missing the Screen pane in Hermes Desktop shows
   **Install on host** — one click runs the package manager on the machine
@@ -346,7 +347,7 @@ forwarded over the same `docker exec` / `ssh` channel.
 ```yaml
 bot_desktop:
   geometry: "1440x900"      # screen size; the viewer scales to fit the pane
-  desktop: xfce             # xfce (Xvnc + Xfce) | umbriel (headless Wayland + wayvnc)
+  desktop: auto             # auto (session compositor) | xfce | umbriel | sway
   auto_start: false         # set true to start on the first computer_use call or headed browser use
   min_free_memory_mb: 1536  # refuse to start below this much free memory (0 = never check)
   idle_stop_minutes: 30     # stop a screen nobody used for this long, and close an unused computer_use driver (0 = keep both)
@@ -362,22 +363,30 @@ true`) and no display is available.
 State lives under `<HERMES_HOME>/bot-desktop/` per agent (RFB Unix socket,
 Xauthority, launcher log, per-agent xfconf).
 
-### Umbriel (headless Wayland)
+### Wayland desktops (`desktop: auto`, `umbriel`, `sway`)
 
-`bot_desktop.desktop: umbriel` swaps the Xvnc + Xfce stack for a headless
-[Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor served by
-[wayvnc](https://github.com/any1/wayvnc) over the same RFB Unix socket — the viewer, lease,
-relay and `computer_use` keep working unchanged. It is for desktops built on Wayland (e.g. the
-Noctalia shell, autostarted from the screen's umbriel config) instead of Xfce.
+The screen needs a headless compositor served over RFB. Instead of the Xfce stack it can run a
+Wayland one: a headless [Umbriel](https://github.com/noctalia-dev/umbriel) or
+[sway](https://swaywm.org) instance served by [wayvnc](https://github.com/any1/wayvnc) over the
+same RFB Unix socket — the viewer, lease, relay and `computer_use` keep working unchanged, and
+Xwayland gives X11 apps their `DISPLAY`.
 
-The host needs `umbriel`, `wayvnc`, `dbus-run-session` and `grim` (screen capture for the
-thumbnail). `bots/desktop/launcher-umbriel.sh` gives the screen its own XDG tree under
-`<HERMES_HOME>/bot-desktop/xdg`, starts umbriel with `WLR_BACKENDS=headless`, adds a virtual
-output of `geometry` with `umbriel output-create screen <geometry>@60`, waits for Xwayland's
-`DISPLAY` and serves `wayvnc -o screen unix:<rfb.sock>`. The published env carries `DISPLAY`
-(Xwayland), `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and the private D-Bus address. Set
-`computer_use.native_wayland: true` so cua-driver captures wayland-native windows — its default
-X11 capture only sees Xwayland, which the Wayland session leaves blank.
+`desktop: auto` (the default) picks the backend from the session Hermes runs in:
+`XDG_CURRENT_DESKTOP` / `HYPRLAND_INSTANCE_SIGNATURE` / `NIRI_SOCKET` / `SWAYSOCK` /
+`UMBRIEL_SOCKET` identify the compositor (niri and Hyprland are recognised and reported, but have
+no headless backend yet — the fallback chain applies). With no recognised compositor, the first
+installed Wayland candidate is used (`umbriel`, then `sway`); when there is none, the screen
+keeps the Xfce stack and the install flow asks for it. `desktop: umbriel` and `desktop: sway`
+force one backend.
+
+The host needs the compositor's binaries: `umbriel`, `wayvnc`, `dbus-run-session` and `grim`
+for umbriel; `sway`, `swaymsg`, `wayvnc`, `dbus-run-session` and `grim` for sway. Each launcher
+(`launcher-umbriel.sh`, `launcher-sway.sh`) gives the screen its own XDG tree under
+`<HERMES_HOME>/bot-desktop/xdg`, starts the compositor with `WLR_BACKENDS=headless`, creates an
+output of `geometry`, waits for Xwayland's `DISPLAY` and serves `wayvnc` on `<rfb.sock>`. The
+published env carries `DISPLAY` (Xwayland), `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and the private
+D-Bus address. Set `computer_use.native_wayland: true` so cua-driver captures wayland-native
+windows — its default X11 capture only sees Xwayland, which the Wayland session leaves blank.
 
 The one-click installer and the Docker `-desktop` image still install the Xfce packages only.
 

@@ -596,7 +596,7 @@
   },
   {
     "path": "tools/bot_desktop/runtime.py",
-    "symbol": "missing_binaries",
+    "symbol": "_missing",
     "kind": "bare_which"
   },
   {

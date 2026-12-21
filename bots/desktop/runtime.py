@@ -27,7 +27,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Mapping, Optional
 
 from agent.deadline import poll_until
 from hermes_constants import get_hermes_home
@@ -48,8 +48,9 @@ reap_in_background = getattr(
 logger = logging.getLogger(__name__)
 
 _LAUNCHER = Path(__file__).with_name("launcher.sh")
-# Wayland backend (bot_desktop.desktop: umbriel): umbriel headless + wayvnc instead of Xvnc + Xfce.
+# Wayland backends (bot_desktop.desktop: umbriel | sway): headless compositor + wayvnc instead of Xvnc + Xfce.
 _LAUNCHER_UMBRIEL = Path(__file__).with_name("launcher-umbriel.sh")
+_LAUNCHER_SWAY = Path(__file__).with_name("launcher-sway.sh")
 
 # Display numbers below 10 collide with real seats and default Xvfb recipes (:99 is popular too); scan a
 # private band and record the choice so restarts reuse it.
@@ -59,26 +60,67 @@ _DISPLAY_MIN, _DISPLAY_MAX = 20, 89
 REQUIRED_BINARIES = ("Xvnc", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session",
                      "xauth", "xdpyinfo", "setxkbmap", "xprop")
 
-# Binaries the umbriel backend needs: headless compositor, RFB server, private D-Bus, screen capture.
+# Binaries a Wayland backend needs: headless compositor (+ its IPC client), RFB server, private D-Bus, capture.
 UMBRIEL_BINARIES = ("umbriel", "wayvnc", "dbus-run-session", "grim")
+SWAY_BINARIES = ("sway", "swaymsg", "wayvnc", "dbus-run-session", "grim")
+
+_BACKEND_LAUNCHERS = {"umbriel": _LAUNCHER_UMBRIEL, "sway": _LAUNCHER_SWAY}
+_BACKEND_BINARIES = {"umbriel": UMBRIEL_BINARIES, "sway": SWAY_BINARIES}
+# Wayland candidates tried when the session's compositor has no backend here (or none was detected):
+# a headless instance of one of them gives the screen Wayland plus Xwayland. xfce (Xvnc) is the last resort.
+_WAYLAND_FALLBACK = ("umbriel", "sway")
+
+
+def _missing(binaries: tuple[str, ...]) -> list[str]:
+    return [b for b in binaries if shutil.which(b) is None]
+
+
+def detect_compositor(env: Optional[Mapping[str, str]] = None) -> Optional[str]:
+    """Wayland compositor of the session Hermes runs in, or ``None``.
+
+    Reads the process env only: the user can run several seats with different desktops, and the screen
+    follows the session Hermes is in, not whatever happens to be installed on the host."""
+    e = os.environ if env is None else env
+    desktop = f"{e.get('XDG_CURRENT_DESKTOP', '')}:{e.get('XDG_SESSION_DESKTOP', '')}".lower()
+    if e.get("HYPRLAND_INSTANCE_SIGNATURE") or "hyprland" in desktop:
+        return "hyprland"
+    if e.get("NIRI_SOCKET") or "niri" in desktop:
+        return "niri"
+    if e.get("SWAYSOCK") or "sway" in desktop:
+        return "sway"
+    if e.get("UMBRIEL_SOCKET") or "umbriel" in desktop:
+        return "umbriel"
+    return None
 
 
 def desktop_backend() -> str:
-    """Desktop stack the screen runs: ``xfce`` (default: Xvnc + Xfce) or ``umbriel`` (headless Wayland + wayvnc)."""
+    """Backend the screen runs: ``bot_desktop.desktop`` = ``auto`` (default), ``umbriel``, ``sway`` or ``xfce``.
+
+    ``auto`` takes the session's compositor when a backend exists for it, else the first installed
+    Wayland candidate, else ``xfce`` (Xvnc + Xfce, the stack the install flow knows)."""
     # health: allow PLC0415 -- same lazy config read as geometry(): importing hermes_cli.config at module top initializes HERMES_HOME
     from hermes_cli.config import load_config_readonly
     cfg = load_config_readonly().get("bot_desktop") or {}
-    return "umbriel" if str(cfg.get("desktop") or "xfce").strip().lower() == "umbriel" else "xfce"
+    choice = str(cfg.get("desktop") or "auto").strip().lower()
+    if choice in _BACKEND_BINARIES or choice == "xfce":
+        return choice
+    if choice != "auto":
+        logger.warning("bot_desktop.desktop %r is not a known backend; using auto", choice)
+    detected = detect_compositor()
+    if detected in _BACKEND_BINARIES:
+        return detected
+    installed = next((b for b in _WAYLAND_FALLBACK if not _missing(_BACKEND_BINARIES[b])), None)
+    return installed or "xfce"
 
 
 def _launcher_script() -> Path:
-    """Launcher script for the configured backend."""
-    return _LAUNCHER_UMBRIEL if desktop_backend() == "umbriel" else _LAUNCHER
+    """Launcher script for the resolved backend (``xfce`` keeps ``launcher.sh``)."""
+    return _BACKEND_LAUNCHERS.get(desktop_backend(), _LAUNCHER)
 
 
 def _required_for(backend: str) -> tuple[str, ...]:
     """Binaries the launcher of *backend* execs."""
-    return UMBRIEL_BINARIES if backend == "umbriel" else REQUIRED_BINARIES
+    return _BACKEND_BINARIES.get(backend, REQUIRED_BINARIES)
 
 # Fedora retired the xorg-x11-utils / xorg-x11-server-utils umbrellas (per-binary packages since F35) and dnf5
 # refuses the whole transaction on one unknown name, so each REQUIRED_BINARIES entry must come from a package
@@ -105,7 +147,7 @@ def is_supported_host() -> bool:
 
 
 def missing_binaries() -> list[str]:
-    return [b for b in _required_for(desktop_backend()) if shutil.which(b) is None]
+    return _missing(_required_for(desktop_backend()))
 
 
 def package_manager() -> Optional[str]:

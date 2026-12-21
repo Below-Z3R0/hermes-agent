@@ -41,6 +41,7 @@ from bots.desktop import runtime
 runtime._X_LOCK_DIR = Path({scratch!r})
 runtime._ALLOC_LOCK = runtime._X_LOCK_DIR / "alloc.lock"
 runtime.missing_binaries = list
+runtime.desktop_backend = lambda: "xfce"
 # The idle check runs on this interpreter, not a launcher bound to whatever tool store the host's
 # HOME holds (that launcher, under this temporary HERMES_HOME, has no dependencies to select).
 from hermes_cli import _launchers
