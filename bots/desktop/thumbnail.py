@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import os
+import subprocess
 import threading
 from typing import Optional
 
@@ -31,22 +32,36 @@ def thumbnail_data_url(max_size: tuple[int, int] = THUMB_MAX, quality: int = 72)
         return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii") if jpeg else None
     if runtime._launcher_pid() is None:
         return None
-    from PIL import ImageGrab  # Pillow is a hard dependency; import lazily to keep status calls cheap
-
-    # Xlib reads XAUTHORITY from the process env; the launcher publishes a per-profile cookie file.
-    # The swap is process-wide, so two profiles grabbed on worker threads at once serialise here or
-    # one would grab with the other's cookie and restore the wrong value.
-    with _grab_lock:
-        previous = os.environ.get("XAUTHORITY")
-        if env.get("XAUTHORITY"):
-            os.environ["XAUTHORITY"] = env["XAUTHORITY"]
+    if env.get("WAYLAND_DISPLAY"):
+        # Wayland screen (umbriel backend): grim grabs the compositor's output via wlr-screencopy.
+        # Child env is just PATH plus the screen's published env: no launch-profile secrets ride along.
+        grab_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env}
         try:
-            image = ImageGrab.grab(xdisplay=display)
-        finally:
-            if previous is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = previous
+            grab = subprocess.run(["grim", "-o", "screen", "-"], env=grab_env,
+                                  capture_output=True, timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if grab.returncode != 0 or not grab.stdout:
+            return None
+        from PIL import Image  # health: allow PLC0415 -- Pillow stays a lazy import (status calls stay cheap)
+        image = Image.open(io.BytesIO(grab.stdout))
+    else:
+        from PIL import ImageGrab  # Pillow is a hard dependency; import lazily to keep status calls cheap
+
+        # Xlib reads XAUTHORITY from the process env; the launcher publishes a per-profile cookie file.
+        # The swap is process-wide, so two profiles grabbed on worker threads at once serialise here or
+        # one would grab with the other's cookie and restore the wrong value.
+        with _grab_lock:
+            previous = os.environ.get("XAUTHORITY")
+            if env.get("XAUTHORITY"):
+                os.environ["XAUTHORITY"] = env["XAUTHORITY"]
+            try:
+                image = ImageGrab.grab(xdisplay=display)
+            finally:
+                if previous is None:
+                    os.environ.pop("XAUTHORITY", None)
+                else:
+                    os.environ["XAUTHORITY"] = previous
     image.thumbnail(max_size)
     buf = io.BytesIO()
     image.convert("RGB").save(buf, "JPEG", quality=quality, optimize=True)
